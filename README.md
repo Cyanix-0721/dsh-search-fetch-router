@@ -2,124 +2,69 @@
 
 **English** · [简体中文](./README.zh-CN.md)
 
-A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin that takes over `web_search`
-and `web_fetch` with a **Tavily-first** routing chain, escalating to **Firecrawl** when the
-page needs a real browser, and falling back to the host's own providers when nothing else
-works.
+A search & fetch plugin for DSH (DeepSeek Harness): it routes `web_search` and `web_fetch` through
+Tavily, Exa and Firecrawl in the order you pick, and falls back to the host's own search and local HTTP
+fetch when none of them can answer.
 
-Keys never touch a config file. They live in the DSH credentials store (or your
-environment) and the plugin only ever holds a reference name.
+## What it is for
 
-## Routing
+- **One switch, two chains**: search and fetch share a single `providerOrder` (default
+  `tavily → exa → firecrawl`). Providers without a key are skipped at runtime — no manual disabling.
+- **Failure moves on**: an error, an empty body, or a Tavily fetch that comes back unusable hands the
+  request to the next provider instead of failing the call.
+- **Key pools rotate**: a failing key cools down and is skipped; only 401/403 with explicit
+  invalid/revoked/expired wording is marked dead, while a quota-exhausted key merely cools down (it
+  works again next cycle).
+- **Fallbacks that actually work**: when every provider fails, search falls back to the official
+  `deepseek-official` and fetch to the local `http`.
+- **One-click bypass**: turning off the "Search boost" toggle next to the composer sends search to the
+  official provider and fetch to local HTTP; no third-party key is called and all configuration stays.
+- **Keys never reach config**: config holds reference names only; values live in the DSH credential
+  store or the environment.
 
-**Search & fetch** — both follow the same `providerOrder` (default
-`["tavily", "exa", "firecrawl"]`; providers without a key are skipped at runtime). For search
-the host's `deepseek-official` is appended as a fallback when `searchFallback` is on; for fetch
-the local `http` fetcher is appended when `fetchFallback` is on. Disabling a provider on the
-plugin-page card removes it from **both** chains. The card also lets you reorder (drag or
-arrows) and rename each key, and shows a masked preview of each stored key.
-
-Each provider is used for search and/or fetch depending on what it implements:
-
-| Provider | Search | Fetch |
-| --- | --- | --- |
-| Tavily | `/search` | `/extract` |
-| Exa | `/search` | `/contents` |
-| Firecrawl | `/v2/search` | `/v2/scrape` |
-
-A fetch walks the order and moves on to the next provider when the current one produced
-nothing usable — it errored, returned an empty body, or (Tavily) `failed_results` non-empty or
-a body shorter than `minContentChars`. There is deliberately no "content looks incomplete"
-heuristic; guessing costs credits on pages that were already fine.
-
-Anything fancier — multi-page crawl, anti-bot, structured extraction — is outside this plugin's
-scope; for those, the firecrawl MCP tools are the recommendation.
-
-Every fetch runs under one hard budget (`totalBudgetMs`, default 45 s). Each provider gets
-`min(its own timeout, whatever is left)`; when less than 2 s remains, no new provider starts.
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full mental model (one `providerOrder`, two chains) and the invariants the code must keep.
-
-## Adding a search provider
-
-Search backends are **declaratively registered** — the execution layer has no per-provider
-branch. To add one, touch three places:
-
-1. Add an entry to `SEARCH_BACKENDS` in `lib/search-backends.js`: `id`, `label`,
-   `keyRefsField`, `timeoutField`, `defaultTimeoutMs`, and `run({apiKey, request, signal,
-   timeoutMs})` returning the seam's `WebSearchResult`. For a host capability with no key
-   pool, set `keyRefsField: null` and implement `isAvailable(ctx)` instead.
-2. Add its key-refs array field and per-call timeout field to `lib/config.js` (both
-   `.volatile()`).
-3. Have the user put its `id` into `providerOrder`.
-
-A keyed provider (`keyRefsField` non-null) automatically gets rotation / cooldown / dead-key
-skipping; a keyless one is called once behind `isAvailable`. `lib/execute.js` and
-`lib/router.js` need no change. See the "a newly registered backend is picked up …" test in
-`test/execute.search.test.js`, which proves it by injecting a registry.
-
-The **API keys** card in the browser bundle renders a provider list from `lib/client.js`
-(`SEARCH_PROVIDERS`); a new keyed provider needs one entry there to show a key input (the
-`run` and config fields can land first — the card can follow).
-
-## Adding a fetch provider
-
-Fetch backends are **declaratively registered** in `lib/fetch-backends.js` and share the same
-`providerOrder` as search — there is no separate fixed order. To add one:
-
-1. Add an entry to `FETCH_BACKENDS`: `id`, `label`, `keyRefsField`, `timeoutField`,
-   `defaultTimeoutMs`, and `run({apiKey, ctx, request, signal, budgetMs, read, maxBodyChars})`.
-   `run` returns `{kind:'result', result}` (success) or `{kind:'unusable', reason}` (nothing
-   usable — move on to the next provider without penalising the key); a thrown error is a
-   key-level failure that rotates the pool.
-2. Add its key-refs array and per-call timeout field to `lib/config.js` (both `.volatile()`).
-3. If it should serve search too, register a search adapter under the same id in
-   `lib/search-backends.js`; otherwise it only appears in the fetch chain.
-4. Have the user put its `id` into `providerOrder`.
-
-5. Tests can inject a registry via `createRouter(ctx, config, {fetchBackends: {...}})` —
-   same as the search side's `searchBackends` — to prove a new provider is picked up without
-   touching production code.
-
-**Boundary:** whole-site crawling, anti-bot handling, structured extraction and batch jobs do
-**not** belong here — they go to the firecrawl MCP. This plugin only routes a single-URL
-`web_fetch`. `lib/execute.js` and `lib/router.js` need no change.
+**Out of scope**: whole-site crawls, anti-bot work, structured extraction — use the firecrawl MCP for
+those. This plugin routes one search or one URL at a time.
 
 ## Install
 
-Requires Node ≥ 24.9.0 — the same floor the DSH host (`@deepseek-ai/dsh` ≥ 0.2.2-rc.1) enforces.
-
-Install into a DSH profile — from npm (`dsh-search-fetch-router@latest`) or straight from the repository:
+Requires Node ≥ 24.9.0 — the same floor the DSH host enforces.
 
 ```bash
-# from npm (append @beta / @alpha / @next for a prerelease)
-npx --yes @deepseek-ai/dsh plugin --profile web add dsh-search-fetch-router
+# from npm
+dsh plugin --profile web add dsh-search-fetch-router
 
 # from the repository
-npx --yes @deepseek-ai/dsh plugin --profile web add \
-  github:Cyanix-0721/dsh-search-fetch-router
+dsh plugin --profile web add github:Cyanix-0721/dsh-search-fetch-router
+
+# from a local checkout
+dsh plugin --profile web add /path/to/dsh-search-fetch-router
 ```
 
-Or, from a local checkout:
+Replace `--profile web` with the profile you actually use. Without a global `dsh`, substitute
+`npx --yes @deepseek-ai/dsh` for `dsh`.
+
+**Restart DSH**, then confirm it is mounted:
 
 ```bash
-npx --yes @deepseek-ai/dsh plugin --profile web add \
-  /path/to/dsh-search-fetch-router
+dsh --profile web --dump-config | grep search-fetch-router            # macOS / Linux
+dsh --profile web --dump-config | Select-String search-fetch-router   # Windows PowerShell
 ```
 
-Restart DSH afterwards. The bundle patch mounts the plugin and pins both providers.
+You are looking for `- id: search-fetch-router` and, under `- id: web`,
+`searchProvider: search-fetch-router`.
 
-Prereleases are published under their own npm tag, so `latest` always stays stable. To try one:
+Prereleases live on their own npm tag, so `latest` always stays stable: use
 `dsh-search-fetch-router@beta` (or `@alpha` / `@next`).
 
 ## Keys
 
-The plugin reads **reference names**, never values. Two ways to supply a value, both
-outside every YAML file:
+The plugin stores **reference names**, never values: at request time it asks the host's credential
+service to resolve them. The easiest way is the **API keys** card on the plugin page: one editable
+reference name plus a password field per row, saved straight into the DSH credential store — the value
+never touches any config file. By hand:
 
 ```yaml
-# 1. DSH credentials store — ~/.dsh/.credentials.yaml, mode 0600, never in git.
-#    Add the name under the existing `refs:` mapping.
+# ~/.dsh/.credentials.yaml (0600, never in git; add the names under the existing refs:)
 version: 1
 refs:
   TAVILY_API_KEY: tvly-...
@@ -128,66 +73,94 @@ records: {}
 ```
 
 ```bash
-# 2. environment layer — process env, or ~/.dsh/.env
+# or the environment layer: process env, or ~/.dsh/.env
 export TAVILY_API_KEY=tvly-...
 ```
 
-The easiest way to fill these in is the **API keys** card this plugin adds to its own
-page under **插件 / Plugins** — each row has an editable reference name and a password
-field, saved straight to the DSH credentials store. Press **+ Add a key row** to append
-another reference name (`TAVILY_API_KEY_2`, …) and a new field; the pool rotates across
-them, and a per-row **Remove** drops one (you can never delete the last). You can rename a
-row's reference name in place; renaming does not move an already-stored key, so re-enter it
-under the new name. Values still never touch a YAML
-file. If you would rather edit by hand, the block above works too. (The host's built-in
-credential UI only covers model-provider keys, so an arbitrary name like `TAVILY_API_KEY`
-has no button there; the file is already 0600 and the host refuses to start if that ever
-widens.)
+The credential store wins over the environment. Reference names must be valid shell identifiers
+(`[A-Za-z_][A-Za-z0-9_]*`); a malformed one counts as "not configured" rather than breaking the chain.
 
-The credentials store wins over the environment. Reference names must be valid shell
-identifiers (`[A-Za-z_][A-Za-z0-9_]*`); a malformed name is treated as "not configured"
-rather than as an error, so one typo cannot take the whole chain down.
+**Several keys**: list the reference names in the matching `*ApiKeyRefs` array (e.g.
+`tavilyApiKeyRefs`) and the pool rotates through them. A failing key cools down for `cooldownMs`
+(default 60 s); an upstream `Retry-After` overrides that, and a quota-exhausted key cools down longer
+without being marked dead. The host's built-in credential UI only covers model providers, so a custom
+name such as `TAVILY_API_KEY` has to go through the card or a hand edit.
 
-### Multiple keys
+## Configure
 
-Press **+ Add another key** in the card, or set the reference list in settings, one name per
-line:
+Two entry points, one file (`<profile>/cordis.patch.yml`): the plugin page form, or the command line.
 
-```
-TAVILY_API_KEY_1
-TAVILY_API_KEY_2
+```bash
+dsfr config list                                   # all fields: current value + default?
+dsfr config set providerOrder "[exa, tavily]"      # change one field
+dsfr config set enabled false                      # same as turning the "Search boost" toggle off
+dsfr config unset providerOrder                    # back to the default
 ```
 
-The pool rotates: after a successful call the cursor moves on, so consecutive requests do
-not hammer one key. A key that fails cools down for `cooldownMs` (default 60 s) and is
-skipped while cooling. A key that fails with 401/403 **and** an explicit "invalid /
-revoked / expired" message is marked dead for the rest of the process.
+`dsfr` is the short alias. Without a global install use `npx dsh-search-fetch-router …` (`npx`
+resolves package names, not aliases); if the plugin is installed into a profile, adding
+`<profile>/node_modules/.bin` to PATH also gives you `dsfr`.
 
-The cooldown length depends on the failure, not just on `cooldownMs`:
+The changes people make most:
 
-- `Retry-After` from upstream (Tavily sends it on 429) → use it, capped at one day.
-- Quota exhausted (Tavily 432 / 433: key, plan, or pay-as-you-go limit) → 60× cooldown,
-  and the key is **not** marked dead: the key is fine, it just has no budget this cycle.
-- Rate limited (429 or "rate limit" wording) → 5× cooldown.
-- Anything else → 1× cooldown.
+| Goal | Command |
+| --- | --- |
+| Reorder / disable a provider | `dsfr config set providerOrder "[tavily, firecrawl]"` |
+| Bypass everything | `dsfr config set enabled false` |
+| Ask for more results | `dsfr config set maxResultsMode provider-max` |
+| Turn the result cache off | `dsfr config set cacheEnabled false` |
 
-Pool state lives across calls — cursor, cooldowns, and the dead set all belong to the plugin
-instance. Editing the reference list or the cooldown in the settings form rebuilds the pool,
-because a changed configuration deserves a clean start.
+Every field is `volatile` and the patch file is hot-reloaded, so changes apply live — no restart.
 
-The pool does not query balances, does not sort by remaining quota, and keeps no history.
-If you want quota-aware scheduling, use `dsh-tavily-pool` instead.
+## CLI reference
 
-## Settings
+| Command | What it does | Writes? |
+| --- | --- | --- |
+| `config list` | list all 30 fields: current value + whether it is the default | no |
+| `config get <field>` | print one field | no |
+| `config set <field> <value>` | change one field | yes |
+| `config unset <field>` | drop one field, back to the default | yes |
 
-The tuning fields are exposed through the host's auto-generated settings form. On top of
-that, this plugin ships one tiny, **zero-build** browser bundle (`lib/client.js`) that adds
-an **API keys** card to its plugin page for filling the Tavily / Exa / Firecrawl secrets. An eye
-button reveals the value you are currently typing (still unsaved); a stored secret is never
-read back. The
-card only writes to the credentials store through the host's `remote.credentials` API — it
-never stores a value in a config file. Every tuning field is `volatile`, so changes apply
-live.
+Values are parsed literally: `45000` a number, `true` a boolean, `advanced` a string, `[a, b]` an array;
+quote strings that contain spaces. An unknown field or a wrong value type exits with code 2 and writes
+nothing.
+
+| Option | Meaning |
+| --- | --- |
+| `--profile <name>` | which profile; defaults to `$DSH_PROFILE`, else the only profile, and errors when several exist |
+| `--home <dir>` | DSH home; defaults to `$DSH_HOME` or `~/.dsh` |
+| `--file <path>` | point at a patch file directly, skipping profile resolution |
+| `--dry-run` | print the result, write nothing |
+| `--json` | machine-readable output |
+
+Exit codes: `0` success; `1` refused (the home layer also sets `config` for this id, unsetting a field
+that was never set, ambiguous profile); `2` usage error (unknown field, wrong value type, unknown
+option, missing argument). **Codes 1 and 2 never write the file.**
+
+It only rewrites the `config:` of the `- id: search-fetch-router` row — other rows, comments and
+`insert` blocks stay byte-for-byte; a missing row is appended. Key values are not its business.
+
+## Routing details
+
+| Provider | Search | Fetch |
+| --- | --- | --- |
+| Tavily | `/search` | `/extract` |
+| Exa | `/search` | `/contents` |
+| Firecrawl | `/v2/search` | `/v2/scrape` |
+
+Fetch walks the list in order and hands over whenever the current provider produced nothing usable: an
+error, an empty body, or (Tavily) a non-empty `failed_results` or a body shorter than
+`minContentChars`. It deliberately does **not** guess that content "looks incomplete" — guessing wrong
+just burns quota.
+
+Each fetch runs under a hard budget (`totalBudgetMs`, 45 s by default); every segment gets
+`min(its own timeout, remaining budget)` and no new segment starts with less than 2 s left. Search is
+the same with `searchTotalBudgetMs` (30 s by default).
+
+> Those two budgets must stay below `tool-web`'s timeouts, or the tool layer aborts the call before the
+> router gives up. This plugin's bundle patch already raises both `tool-web` timeouts to 60 s.
+
+## All settings
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -216,13 +189,13 @@ live.
 | `fetchFallback` | `true` | fall back to local `http` |
 | `firecrawlOnlyMainContent` | `true` | drop nav and footers |
 | `firecrawlMaxAgeMs` | `172800000` | Firecrawl cache TTL, two days |
-| `cacheEnabled` | `true` | in-memory result cache for both search and fetch; a hit skips every provider. Off = bypass |
+| `cacheEnabled` | `true` | in-memory result cache for both search and fetch; a hit skips every provider. Off = every call goes upstream |
 | `cacheTtlMs` | `300000` | entry lifetime in ms; `0`/negative falls back to the 5-minute default, and values below 60 s are clamped to 60 s |
 | `cacheMaxEntries` | `100` | max cached entries (LRU); `0` disables the cache |
 | `cacheMaxBytes` | `8000000` | approximate byte ceiling — the oldest entries evict first; `0` means no byte limit |
 | `cacheGeneration` | `0` | logical cache version — "Clear cache" in the card bumps it, invalidating every existing entry at once |
 
-## Errors
+## When it fails
 
 Failures carry a stable `code`, surfaced in the tool's structured error metadata:
 
@@ -236,21 +209,24 @@ Failures carry a stable `code`, surfaced in the tool's structured error metadata
 | `WEB_INVALID_QUERY` | empty or blank search query |
 | `WEB_ABORTED` | the caller cancelled |
 
-### Debugging a failure
+Turn on `verboseLog` to see which backend served each request and how long it took; a total failure
+logs one `... all backends failed: <summary>` line naming every provider's reason.
 
-Set `verboseLog` to `true` to get one line per request naming the backend that served it and how long it took (`web_search served by tavily (key TAVILY_API_KEY) in 812ms`), or — when everything failed — a `... all backends failed: <summary>` line where each provider's error is spelled out.
+- `*_ALL_PROVIDERS_FAILED`: read the `summary` — usually an empty/invalid key, exhausted quota, or a
+  provider outage.
+- `*_BUDGET_EXHAUSTED`: the budget ran out before any provider finished — raise it, or lower the
+  per-provider timeouts.
+- `WEB_INVALID_URL` / `WEB_INVALID_QUERY`: bad input, not a fault.
+- `WEB_ABORTED`: the caller cancelled.
 
-- `*_ALL_PROVIDERS_FAILED` — read the `summary`; it lists every provider's error. Usually an empty/invalid key, a quota-exhausted key, or a provider outage. Check the key values and the per-key names on the card.
-- `*_BUDGET_EXHAUSTED` — the budget ran out before any provider finished; usually too many providers/keys for the budget, or one slow provider. Raise `searchTotalBudgetMs` / `totalBudgetMs`, or lower the per-provider timeouts.
-- `WEB_INVALID_URL` — only `http(s)` URLs without embedded credentials are fetched.
-- `WEB_ABORTED` — the caller cancelled the request; not a plugin failure.
-
-A JS-heavy or cross-origin-redirecting page is expected to be limited; for anything beyond a single URL's content, use the firecrawl MCP tools.
+One silent case worth knowing: if some layer points `web.searchProvider` back at the official
+provider (another tool pinning `web`), this plugin is never called at all — check the `id: web` row in
+`dsh --profile <profile> --dump-config`.
 
 ## Rolling back
 
-Point the two provider fields back at the host's own providers — keep **both** lines,
-because an id-targeted `config` replaces the whole object:
+Point both provider fields back at the host's own — **write both lines**, because an id-targeted
+`config` replaces the whole block:
 
 ```yaml
 - id: web
@@ -259,7 +235,18 @@ because an id-targeted `config` replaces the whole object:
     fetchProvider: http
 ```
 
-Then remove the plugin. No key material needs cleaning up, because none was ever written.
+Then uninstall: `dsh plugin --profile web remove dsh-search-fetch-router`.
+
+Nothing to clean out of the config: the plugin only ever wrote reference names, and no value ever
+entered a patch or the plugin configuration. The values live under `refs:` in your own
+`~/.dsh/.credentials.yaml`; uninstalling does not touch them — delete those lines if you want (leave
+the file's 0600 alone, the host checks it).
+
+## Development
+
+Adding a provider touches three places (a registry entry, a config field, the client card) — see
+`AGENTS.md` under "改代码时". The routing model and its invariants are in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## License
 

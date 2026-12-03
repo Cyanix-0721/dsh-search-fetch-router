@@ -13,7 +13,7 @@ As of `0.5.0` the plugin is implemented and published (current stable `latest` i
 
 Takes over both `web_search` and `web_fetch` under provider id `search-fetch-router`, driving search and fetch off one shared `providerOrder` (default `tavily` → `exa` → `firecrawl`; search falls back to host `deepseek-official`, fetch to local `http`). For the full routing model and per-provider endpoints see `README.md` and `docs/ARCHITECTURE.md`; adding a provider is the `README.md` recipe, not repeated here.
 
-Keys never go into any YAML — config stores only credential **reference names**, resolved through the credentials service, then the environment layer.
+Keys never go into plugin config or any patch layer: config stores only credential **reference names**, resolved through the credentials service, then the environment layer. The values themselves live in the host's credential store (`~/.dsh/.credentials.yaml`, itself YAML, 0600) or the environment; this plugin never writes them anywhere.
 
 ## Known limitations
 
@@ -22,7 +22,7 @@ Keys never go into any YAML — config stores only credential **reference names*
 
 ## Verification status
 
-At `0.5.0`: `npm test` is green (`node --test`, no framework dependency) and `npm run check` (runs `node --check` over `index.js` + every `lib/*.js` via `scripts/check.mjs`) is clean — but run the suite yourself rather than trusting this line. The invariants that can silently break are locked by tests under `test/`: assembly in `test/index.test.js`, the registry-driven chains in `test/execute.search.test.js` / `test/fetch-backends.test.js`, and cache keys in `test/cache.test.js`.
+At `0.5.0`: `npm test` is green (`node --test`, no framework dependency) and `npm run check` (runs `node --check` over `index.js`, `bin/` and every file under `lib/`, recursively, via `scripts/check.mjs`) is clean — but run the suite yourself rather than trusting this line. The invariants that can silently break are locked by tests under `test/`: assembly in `test/index.test.js`, the registry-driven chains in `test/execute.search.test.js` / `test/fetch-backends.test.js`, cache keys in `test/cache.test.js`, and the CLI's patch rewriting plus its field manifest in `test/cli.*.test.js`.
 
 Not yet verified / next-stage:
 
@@ -42,9 +42,15 @@ dsh plugin --profile web remove dsh-search-fetch-router
 
 Rollback: back up `package.json`, `pnpm-lock.yaml`, `cordis.patch.yml` before installing, restore them and `pnpm install` to revert.
 
+Config changes never touch `package.json`: they go into the profile's `cordis.patch.yml` as an id-targeted
+row for `id: search-fetch-router` — the same file the settings card writes through the host's `configEditor`.
+Layers compose as bundle → profile patch → `$DSH_HOME/cordis.patch.yml` → `--patch`, and `config` is replaced
+wholesale rather than deep-merged. The per-field how-to is the README's "Configuring from the CLI"; the
+composition semantics are in `docs/ARCHITECTURE.md`; verify with `dsh --profile <p> --dump-config`.
+
 ## Hard constraints (read before changing code)
 
-`AGENTS.md` is the authoritative list — read it before touching code, and don't re-copy it here (a hard-coded "fifteen" in this very file drifted to sixteen). The four that bite most often: a pinned provider must always report `available()` `true`; `registerSearchProvider` must be the first failable effect in `apply()`; id-targeted `config` replaces the whole block, so write both `web` provider fields together; `tool-web.*TimeoutMs` must be ≥ the matching budget. Details and the rest are in `AGENTS.md`.
+`AGENTS.md` is the authoritative list — read it before touching code, and don't re-copy it here: this file once hard-coded a count and it drifted twice before the number was dropped. The four that bite most often: a pinned provider must always report `available()` `true`; `registerSearchProvider` must be the first failable effect in `apply()`; id-targeted `config` replaces the whole block, so write both `web` provider fields together; `tool-web.*TimeoutMs` must be ≥ the matching budget. Details and the rest are in `AGENTS.md`.
 
 ## Running tests locally
 

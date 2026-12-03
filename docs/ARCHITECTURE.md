@@ -32,6 +32,24 @@
 - **兜底不是供应商**：`deepseek-official`（搜索）和本地 `http`（抓取）没有 key、不进表，
   只在「表里的供应商全失败」后、且对应 `*Fallback` 打开时兜底。
 
+## 配置从哪来
+
+上面那张表（以及其余字段）没有第二个来源：宿主的设置表单、插件自带的
+`dsh-search-fetch-router config set`（见 `README.zh-CN.md`）与手改 YAML，改的都是同一份
+`$DSH_HOME/profiles/<name>/cordis.patch.yml`——设置卡片经 `configEditor` 往里面写
+`{ id, name, config }` 行，CLI 只重写本插件条目的 `config:` 段。
+
+合成顺序是 **bundle 层 → profile 的 `cordis.patch.yml` → `$DSH_HOME/cordis.patch.yml` → `--patch`**，
+后写覆盖先写；且 id-targeted 的 `config` 是**整块替换**，不是深合并（`applyEntryPatches` 逐 key
+`target[key] = value`）。由此得到两条运行时行为：
+
+- 手改 YAML 漏写一个字段，那个字段回到 schema 默认值，**不是**沿用前一层的值；
+- 上层（home patch / `--patch`）若也写了同一个 id 的 `config`，下层改动整块失效——`.volatile()`
+  只影响「改完要不要重启」，不影响谁赢。
+
+核对手段是 `dsh --profile <p> --dump-config`：它按层打印合成结果并注明来源，连「被跳过的 patch」
+（id 不存在、`name` 不符）也会作为警告出现在里面。
+
 ## 一次请求的数据流
 
 以 `web_search` 为例（`web_fetch` 结构完全对称）：

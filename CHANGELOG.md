@@ -5,6 +5,40 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`dsh-search-fetch-router config` 子命令**（`bin/cli.js` + `lib/cli/`）：`list` / `get` / `set` / `unset`
+  一条命令直接改插件配置，写的是 profile 的 `cordis.patch.yml`——与插件页那张卡片同一份文件，
+  所以命令行与网页等价。`bin` 同时提供短别名 **`dsfr`**（同一入口）。支持 `--profile` / `--home` /
+  `--file` / `--dry-run` / `--json`。
+  只按行重写本插件条目的 `config:` 段，别人的行、注释、`insert` 一个字节都不碰；home 层也写了
+  同一个 id 的 `config` 时拒绝并指出先去删哪条；字段名或值类型不对以退出码 2 结束且不落盘。
+  密钥不进 CLI：`*ApiKeyRefs` 只写引用名，并提示值放 `~/.dsh/.credentials.yaml`。
+- `lib/cli/fields.json` 字段清单（kind + default）+ `test/cli.fields.test.js` 与 schema 的逐字段比对：
+  CLI 跑在 profile 之外，不能 import 宿主的 `schemastery`，清单只能手抄，靠测试防漂。
+- `scripts/check.mjs` 改为递归遍历 `index.js` + `bin/` + `lib/`（原来只扫 `lib/*.js`，新增子目录
+  会被静默漏掉）。
+- README（中 / 英）整篇重排：开头先讲清插件解决什么、不做什么；**安装提到第二节**并附
+  `--dump-config` 验证命令；配置只留「两个入口 + 最常改的几项」；命令行、路由细节、30 个字段表、
+  错误码统一降级为文末的「参考」；原来的「新增搜索 / 抓取供应商」两节收成一句指针（细节在
+  `AGENTS.md` 与 `docs/ARCHITECTURE.md`）。中 / 英各从 392 / 433 行压到 230 / 253 行。
+  安装段统一改用 `dsh plugin`（没有全局 `dsh` 时注明 `npx --yes @deepseek-ai/dsh`），
+  命令行示例统一用短别名 `dsfr`。
+- `docs/ARCHITECTURE.md` 新增「配置从哪来」（设置页、CLI、手改 YAML 落同一份 patch、四层顺序、
+  `config` 整块替换的运行时后果）；`docs/MAINTAINING.md` 的安装段补上配置落点与 `--dump-config`
+  核对方式；`AGENTS.md` 补 CLI 目录、运行命令与第 17 条硬约束（字段清单必须同步）。
+
+### Fixed
+
+- 文档纠错：把「密钥从来没有写进去过」「密钥永不进 YAML」这类表述统一改成「值只进凭据库、不进
+  配置层（任何 `cordis.patch.yml` / patch / overlay）」——凭据库本身就是 YAML，原说法既不准确，
+  又会让插件页卡片「写凭据库」看起来像违规。涉及 README（中 / 英）、`AGENTS.md` 第 5 条、
+  `docs/MAINTAINING.md` 与设计文档。
+- `docs/MAINTAINING.md` 跟进 `npm run check` 的新范围（`index.js` + `bin/` + `lib/` 递归），
+  并把 CLI 测试列进「哪些不变量被测试锁住」；顺手去掉硬编码的约束条数（它已经漂过两次）。
+- 设计文档（`docs/superpowers/specs/…design.md`）的 Status 补一行「后续版本加了卡片 / 缓存 / CLI」，
+  并把「no client build」标注为后来被 `lib/client.js` 取代——避免被当成当前功能集。
+
 ## [0.5.0] - 2026-11-18
 
 正式版；即 `0.5.0-beta.0` 的毕业发布，相对 beta 无功能变化。
@@ -242,5 +276,6 @@
 
 ### 说明
 
-- 密钥永不进 YAML：配置只存 credentials 引用名，值经 DSH credentials 服务或环境变量解析。
+- 密钥不进配置层：配置只存 credentials 引用名，值经 DSH credentials 服务或环境变量解析。
+  （早期措辞写作「密钥永不进 YAML」，不准确：`~/.dsh/.credentials.yaml` 本身就是 YAML。）
 - 边界：整站爬、反爬、结构化抽取、批量任务不归本插件，交给 firecrawl MCP；本插件只做单 URL 的 `web_fetch`。

@@ -1,7 +1,8 @@
 # dsh-search-fetch-router — Design
 
 Date: 2026-11-10
-Status: implemented (v0.1.0)
+Status: implemented (v0.1.0). Later releases added the plugin-page card, the result cache and the
+`config` CLI — see `CHANGELOG.md`; this file records the original design, not the current feature set.
 
 ## Problem
 
@@ -25,9 +26,13 @@ JavaScript. The user's actual usage is different:
 1. Search and fetch both prefer Tavily; Firecrawl is an escalation, not a default.
 2. Firecrawl is used exactly when it is needed — a whitelisted URL, a Tavily error, or
    Tavily returning nothing usable. No "content looks incomplete" guessing.
-3. Zero key material in any YAML. Configuration holds credential *reference names* only.
+3. Zero key material in any **config** YAML (patches, `cordis.patch.yml`). Configuration holds credential
+   *reference names* only; the values live in the host credential store (`~/.dsh/.credentials.yaml`,
+   itself YAML and 0600).
 4. Multiple keys per provider, rotated, with cooldown — but no quota-aware scheduling.
 5. Pure host plugin, no client build, settings rendered by the host's own form generator.
+   *(Later: a zero-build bundle, `lib/client.js`, adds the API-keys card and the composer toggle; the
+   tuning fields still go through the host's form generator.)*
 6. Failures degrade. A dead key or a down provider must not take `web_search` offline.
 
 ## Non-goals

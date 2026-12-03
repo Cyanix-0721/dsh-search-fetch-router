@@ -2,107 +2,60 @@
 
 [English](./README.md) · **简体中文**
 
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 插件：接管 `web_search` 与
-`web_fetch`，**Tavily 优先**，需要真实浏览器时升级到 **Firecrawl**，都不行再回落宿主
-自己的提供方。
+给 DSH（DeepSeek Harness）的搜索与抓取插件：把 `web_search` 和 `web_fetch` 接到 Tavily、Exa、
+Firecrawl 上，按你定的顺序逐个试，都不行再回落宿主自带的搜索与本地抓取。
 
-密钥不进任何配置文件。它们放在 DSH credentials 服务（或环境变量）里，插件手里只有
-一个引用名。
+## 它解决什么
 
-## 路由
+- **一个开关管两条链**：搜索和抓取共用一张 `providerOrder`（默认 `tavily → exa → firecrawl`）。
+  没配 key 的供应商运行时自动跳过，不用手动关。
+- **失败就换下一家**：报错、正文为空、或 Tavily 判定抓取失败，就换下一家，不当场报错。
+- **多把 key 自动轮转**：一把失败就冷却跳过；只有 401/403 且明确说失效的才判死，额度耗尽的只冷却
+  （下个周期还能用）。
+- **兜底不是摆设**：全都失败时，搜索回落 DSH 官方 `deepseek-official`，抓取回落本地 `http`。
+- **一键旁路**：输入框左边那个「搜索增强」开关关掉后，搜索走官方、抓取走本地，第三方 key 一个都不调，
+  配置原样保留。
+- **密钥不进配置**：配置里只有引用名，值放 DSH 的凭据库或环境变量。
 
-**搜索与抓取** —— 都按同一份 `providerOrder`（默认 `["tavily", "exa", "firecrawl"]`，没配 key 的供应商运行时自动跳过）。搜索在末尾追加宿主的 `deepseek-official` 兜底（受 `searchFallback` 控制）；抓取在末尾追加本地 `http` 兜底（受 `fetchFallback` 控制）。在插件页卡片上停用一家，**两条链都不用它**。卡片还可以拖拽或上下箭头排序、改每把 key 的名称，并显示已保存 key 的掩码预览。
-
-每家供应商按它实现了什么来决定用于搜索和/或抓取：
-
-| 供应商 | 搜索 | 抓取 |
-| --- | --- | --- |
-| Tavily | `/search` | `/extract` |
-| Exa | `/search` | `/contents` |
-| Firecrawl | `/v2/search` | `/v2/scrape` |
-
-抓取按顺序往下走，当前这家「没给出可用内容」就换下一家——报错、正文为空，或（Tavily）
-`failed_results` 非空、正文短于 `minContentChars`。**刻意不做**「内容看起来不完整」这种猜测，
-猜错就是白花额度。
-
-再花哨的——整站爬、反爬、结构化抽取——不在本插件的范围内；这类需求建议走 firecrawl MCP。
-
-每次抓取跑在一个硬预算下（`totalBudgetMs`，默认 45 秒）。每段拿
-`min(自己的超时, 剩余预算)`；剩余不足 2 秒就不再开新段。
-
-完整心智模型（一张 `providerOrder` 驱动两条链）与必须守住的不变量见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
-
-## 新增搜索供应商
-
-搜索后端是**声明式注册**的，执行层没有任何针对具体供应商的分支。要加一个供应商，只动三处：
-
-1. `lib/search-backends.js` 的 `SEARCH_BACKENDS` 里加一项：`id`、`label`、`keyRefsField`、
-   `timeoutField`、`defaultTimeoutMs`、`run({apiKey, request, signal, timeoutMs})`。
-   `run` 返回 seam 的 `WebSearchResult`。宿主自带、没有 key 池的能力把 `keyRefsField`
-   设成 `null`，改为实现 `isAvailable(ctx)`。
-2. `lib/config.js` 加该供应商的 key refs 数组字段与单次超时字段（都要 `.volatile()`）。
-3. 用户把它的 `id` 填进 `providerOrder`。
-
-有 key 池的供应商（`keyRefsField` 非空）自动获得轮转 / 冷却 / 失效跳过；无 key 的走
-`isAvailable` 单次调用。`lib/execute.js` 与 `lib/router.js` 都不用改。测试见
-`test/execute.search.test.js` 里「a newly registered backend is picked up …」——它用注入注册表
-证明这一点。
-
-客户端的「API 密钥」卡片由 `lib/client.js` 的供应商列表（`SEARCH_PROVIDERS`）渲染；
-新增带 key 的供应商在那里加一项就会出现输入框（`run` 与配置字段可以先落地，卡片可以后补）。
-
-## 新增抓取供应商
-
-抓取后端同样是**声明式注册**的（`lib/fetch-backends.js`），并且与搜索**共用同一份
-`providerOrder`**——没有单独的固定顺序。要加一个抓取供应商：
-
-1. 在 `FETCH_BACKENDS` 里加一项：`id`、`label`、`keyRefsField`、`timeoutField`、
-   `defaultTimeoutMs`、`run({apiKey, ctx, request, signal, budgetMs, read, maxBodyChars})`。
-   `run` 返回 `{kind:'result', result}`（成功）或 `{kind:'unusable', reason}`（本后端没给出
-   可用内容，换下一家、不惩罚 key）；抛错则视为 key 级失败、换下一把。
-2. `lib/config.js` 加 key refs 数组与单次超时字段（都要 `.volatile()`）。
-3. 如果它也要做搜索，在 `lib/search-backends.js` 用同一个 id 注册一个搜索适配器；否则只出现在抓取链里。
-4. 用户把它的 id 填进 `providerOrder`。
-5. 测试可用 `createRouter(ctx, config, {fetchBackends: {...}})` 注入注册表（与搜索侧的
-   `searchBackends` 对称），不改生产代码即可验证「新增供应商即被采用」。
-
-**边界**：整站爬、反爬、结构化抽取、批量任务**不属于本插件**，交给 firecrawl MCP。
-本插件只是单 URL `web_fetch` 的一条路由。`lib/execute.js` 与 `lib/router.js` 都不用改。
+**不做**：整站爬、反爬、结构化抽取——那些交给 firecrawl MCP。本插件只做「一次搜索 / 一个 URL」的路由。
 
 ## 安装
 
-前置要求：Node ≥ 24.9.0——与 DSH 宿主（`@deepseek-ai/dsh` ≥ 0.2.2-rc.1）要求的下限一致。
-
-装进 DSH profile——从 npm（`dsh-search-fetch-router@latest`）或直接从仓库：
+需要 Node ≥ 24.9.0（与 DSH 宿主一致）。
 
 ```bash
-# 从 npm 装（测试版加 @beta / @alpha / @next）
-npx --yes @deepseek-ai/dsh plugin --profile web add dsh-search-fetch-router
+# 从 npm
+dsh plugin --profile web add dsh-search-fetch-router
 
-# 从仓库装
-npx --yes @deepseek-ai/dsh plugin --profile web add \
-  github:Cyanix-0721/dsh-search-fetch-router
+# 从仓库
+dsh plugin --profile web add github:Cyanix-0721/dsh-search-fetch-router
+
+# 本地检出
+dsh plugin --profile web add /path/to/dsh-search-fetch-router
 ```
 
-或者用本地检出：
+`--profile` 换成你实际用的那个。没有全局 `dsh` 时，把 `dsh` 换成 `npx --yes @deepseek-ai/dsh`。
+
+装完**重启 DSH**，然后确认挂上了：
 
 ```bash
-npx --yes @deepseek-ai/dsh plugin --profile web add \
-  /path/to/dsh-search-fetch-router
+dsh --profile web --dump-config | grep search-fetch-router            # macOS / Linux
+dsh --profile web --dump-config | Select-String search-fetch-router   # Windows PowerShell
 ```
 
-装完重启 DSH。bundle patch 会把插件挂上并 pin 住两个 provider。
+看到 `- id: search-fetch-router`，以及 `- id: web` 下的 `searchProvider: search-fetch-router` 就对了。
 
-测试版发在单独的 npm tag 上，`latest` 永远是稳定版。想试新版用
-`dsh-search-fetch-router@beta`（或 `@alpha` / `@next`）。
+测试版发在独立的 npm tag 上，`latest` 永远是稳定版：用 `dsh-search-fetch-router@beta`
+（或 `@alpha` / `@next`）。
 
-## 密钥
+## 填密钥
 
-插件读**引用名**，从不读值。两种填法，都在 YAML 之外：
+插件只存**引用名**，从不存值：请求时按名字向 DSH 的凭据服务要。最省事的是插件页那张
+「API 密钥」卡片：每行一个可改的引用名 + 一个密码框，保存即写进 DSH 凭据库，值不碰任何配置文件。
+也可以手填：
 
 ```yaml
-# 一、DSH credentials 存储 —— ~/.dsh/.credentials.yaml，0600，不进 git。
-#     把名字加进已有的 refs: 映射里。
+# ~/.dsh/.credentials.yaml（0600，不进 git；把名字加进已有的 refs:）
 version: 1
 refs:
   TAVILY_API_KEY: tvly-...
@@ -111,55 +64,86 @@ records: {}
 ```
 
 ```bash
-# 二、环境层 —— 进程环境，或 ~/.dsh/.env
+# 或环境层：进程环境，或 ~/.dsh/.env
 export TAVILY_API_KEY=tvly-...
 ```
 
-最省事的填法是用本插件在**插件页**加的那张「API 密钥」卡片——每行有一个可改的引用名
-和一个密码框，保存即写入 DSH 凭据库，值同样不碰任何 YAML。点「＋ 添加一行 key」会自动
-追加一行（引用名 `TAVILY_API_KEY_2`… 加一个空密码框），请求在这些账号之间轮转；每行的
-「移除」可以删掉一个（最后一个删不掉）。引用名可以直接在行首改；改名不会搬移已经存过的
-key，改完要在新名字下重填一次。想手填也行，上面那段照写。
-（宿主自带的凭据界面只管模型供应商的 key，像 `TAVILY_API_KEY` 这种自定义引用名
-没有按钮；文件本来就是 0600，权限一旦放宽宿主会拒绝启动。）
+凭据库优先于环境层。引用名必须是合法 shell 标识符（`[A-Za-z_][A-Za-z0-9_]*`）；写错的当作「没配」，
+不会让整条链挂掉。
 
-credentials 存储优先于环境层。引用名必须是合法的 shell 标识符
-（`[A-Za-z_][A-Za-z0-9_]*`）；写错的引用名当作「没配」而不是报错，一个手滑不该让
-整条链挂掉。
+**多把 key**：把引用名写进对应的 `*ApiKeyRefs`（如 `tavilyApiKeyRefs`），池按序轮转。失败的冷却
+`cooldownMs`（默认 60 秒），上游给了 `Retry-After` 就按它来；额度耗尽的冷却更久但**不**判死。
+宿主自带的凭据界面只管模型供应商，像 `TAVILY_API_KEY` 这种自定义引用名只能走卡片或手填。
 
-### 多把 key
+## 改配置
 
-在卡片里点「＋ 再加一把 key」，或在设置里把引用名按行写上：
+两个入口，写的是同一份文件（`<profile>/cordis.patch.yml`）：插件页的表单，或命令行。
 
-```
-TAVILY_API_KEY_1
-TAVILY_API_KEY_2
+```bash
+dsfr config list                                   # 全部字段：当前值 + 是否默认
+dsfr config set providerOrder "[exa, tavily]"      # 改一项
+dsfr config set enabled false                      # 等于关掉「搜索增强」开关
+dsfr config unset providerOrder                    # 回默认值
 ```
 
-池会轮转：一次成功之后游标前进，连续请求不会总撞同一把。失败的 key 冷却
-`cooldownMs`（默认 60 秒），冷却期间跳过。401/403 **且**消息里带明确的
-invalid / revoked / expired 字样的，判为永久失效，本进程内不再使用。
+`dsfr` 是短别名。没全局装时用 `npx dsh-search-fetch-router …`（`npx` 认包名、不认别名）；
+已装进 profile 的话，把 `<profile>/node_modules/.bin` 加进 PATH 也能直接用 `dsfr`。
 
-冷却时长按失败性质分档，不是一律 60 秒：
+最常改的几项：
 
-- 上游给了 `Retry-After`（Tavily 的 429 会带）→ 用它，上限一天。
-- 额度耗尽（Tavily 的 432 / 433：key 限额、套餐限额、PayGo 限额）→ 60× 冷却，且**不**标永久
-  失效——key 本身没问题，只是这个周期没钱了，下个周期还能用。
-- 限流（429 或 rate limit 措辞）→ 5× 冷却。
-- 其它失败 → 1× 冷却。
+| 想做什么 | 命令 |
+| --- | --- |
+| 换顺序 / 停用一家 | `dsfr config set providerOrder "[tavily, firecrawl]"` |
+| 整体旁路 | `dsfr config set enabled false` |
+| 一次多要些结果 | `dsfr config set maxResultsMode provider-max` |
+| 关掉结果缓存 | `dsfr config set cacheEnabled false` |
 
-池的状态跨调用存活（游标、冷却、失效集都在插件实例里）。在设置页改了 ref 列表或
-冷却时长，池会重建——改了配置就该从干净的池开始。
+所有字段都是 `volatile`，这份 patch 本身也热重载，改完即时生效，不用重启。
 
-池不查余额、不按剩余额度排序、不留调用历史。想要额度感知调度，用 `dsh-tavily-pool`。
+## 命令行（参考）
 
-## 设置
+| 命令 | 作用 | 写文件 |
+| --- | --- | --- |
+| `config list` | 列出 30 个字段：当前值 + 是否默认 | 否 |
+| `config get <字段>` | 打印一项 | 否 |
+| `config set <字段> <值>` | 改一项 | 是 |
+| `config unset <字段>` | 删一项，回默认 | 是 |
 
-调参字段由宿主自动生成表单渲染。此外本插件自带一个极小、**零构建**的浏览器 bundle
-（`lib/client.js`），在插件页加一张「API 密钥」卡片，用来填 Tavily / Exa / Firecrawl 的密钥。
-卡片只经宿主的 `remote.credentials` 接口写入凭据库，不会把值存进任何配置文件。
-眼睛按钮可以显示你**正在输入、还没保存**的草稿；已保存的密钥不会回读。
-所有调参字段都是 `volatile`，改完即时生效。
+值按字面量解析：`45000` 数字、`true` 布尔、`advanced` 字符串、`[a, b]` 数组，带空格的串加引号。
+字段名不认识或类型不符，以退出码 2 结束且不写文件。
+
+| 选项 | 作用 |
+| --- | --- |
+| `--profile <名字>` | 改哪个 profile；缺省 `$DSH_PROFILE`，再没有就取唯一那个，多个则报错 |
+| `--home <目录>` | DSH home；缺省 `$DSH_HOME` 或 `~/.dsh` |
+| `--file <路径>` | 直接指定 patch 文件，跳过 profile 解析 |
+| `--dry-run` | 只打印结果，不落盘 |
+| `--json` | 机器可读输出 |
+
+退出码：`0` 成功；`1` 被拒绝（home 层也写了同一个 id 的 `config`、unset 一个没设过的字段、profile
+有歧义）；`2` 用法错（字段名不存在、值类型不对、选项拼错、缺参数）。**1 和 2 都不会写文件。**
+
+它只改 `- id: search-fetch-router` 条目里的 `config:`——别人的行、注释、`insert` 一个字节都不动；
+文件里没这条时追加。密钥值不归它管。
+
+## 路由细节（参考）
+
+| 供应商 | 搜索 | 抓取 |
+| --- | --- | --- |
+| Tavily | `/search` | `/extract` |
+| Exa | `/search` | `/contents` |
+| Firecrawl | `/v2/search` | `/v2/scrape` |
+
+抓取按顺序往下走，当前这家「没给出可用内容」就换下一家：报错、正文为空，或（Tavily）`failed_results`
+非空、正文短于 `minContentChars`。**刻意不猜**「内容看起来不完整」——猜错就是白花额度。
+
+每次抓取跑在硬预算下（`totalBudgetMs`，默认 45 秒），每段拿 `min(自己的超时, 剩余预算)`；剩余不足
+2 秒就不再开新段。搜索同理（`searchTotalBudgetMs`，默认 30 秒）。
+
+> 这两个预算必须小于 `tool-web` 的超时，否则工具层会在路由放弃之前先把请求掐掉。本插件的 bundle
+> patch 已经把 `tool-web` 的两个超时提到 60 秒。
+
+## 全部设置（参考）
 
 | 字段 | 默认 | 含义 |
 | --- | --- | --- |
@@ -188,13 +172,13 @@ invalid / revoked / expired 字样的，判为永久失效，本进程内不再�
 | `fetchFallback` | `true` | 回落本地 `http` |
 | `firecrawlOnlyMainContent` | `true` | 丢掉导航与页脚 |
 | `firecrawlMaxAgeMs` | `172800000` | Firecrawl 缓存有效期，两天 |
-| `cacheEnabled` | `true` | 搜索与抓取的内存结果缓存；命中就跳过所有供应商。关闭=旁路 |
+| `cacheEnabled` | `true` | 搜索与抓取的内存结果缓存；命中就跳过所有供应商。关闭则每次都打上游 |
 | `cacheTtlMs` | `300000` | 条目存活毫秒；`0` 或负数按 5 分钟默认，低于 60 秒的夹到 60 秒 |
 | `cacheMaxEntries` | `100` | 最多缓存条数（LRU）；`0` 等于关闭缓存 |
 | `cacheMaxBytes` | `8000000` | 近似字节上限，超了先淘汰最久未用的；`0` 表示不限字节 |
 | `cacheGeneration` | `0` | 逻辑缓存版本——卡片上的「清空缓存」会 +1，一变就让所有旧条目立刻失效 |
 
-## 错误
+## 出错时
 
 失败都带稳定的 `code`，工具层会把它放进结构化错误元数据：
 
@@ -208,21 +192,20 @@ invalid / revoked / expired 字样的，判为永久失效，本进程内不再�
 | `WEB_INVALID_QUERY` | 搜索 query 为空或全是空白 |
 | `WEB_ABORTED` | 调用方取消 |
 
-### 排查一次失败
+把 `verboseLog` 打开，日志里能看到每次请求由哪个后端服务、耗时多少；全失败时是一行
+`... all backends failed: <summary>`，逐家写明原因。
 
-把 `verboseLog` 打开，就能在日志里看到每次请求由哪个后端服务、耗时多少（`web_search served by tavily (key TAVILY_API_KEY) in 812ms`）；全失败时是一行 `... all backends failed: <summary>`，逐家写明原因。
+- `*_ALL_PROVIDERS_FAILED`：看 `summary`，多半是 key 空/无效、额度用尽，或供应商故障。
+- `*_BUDGET_EXHAUSTED`：预算在任一家跑完前就耗尽——调大预算，或调小各家单次超时。
+- `WEB_INVALID_URL` / `WEB_INVALID_QUERY`：入参问题，不是故障。
+- `WEB_ABORTED`：调用方取消了请求。
 
-- `*_ALL_PROVIDERS_FAILED` —— 看报错里的 `summary`，它逐家列了错误。多数是 key 空/无效、额度用尽，或供应商故障。先核 key 的值和卡片上每把 key 的名称。
-- `*_BUDGET_EXHAUSTED` —— 预算在任何一个后端跑完前就耗尽：多半是供应商/key 太多，或有后端太慢。调大 `searchTotalBudgetMs` / `totalBudgetMs`，或调小各家的单次超时。
-- `WEB_INVALID_URL` —— 只抓 `http(s)`、且不带内嵌凭据的 URL。
-- `WEB_ABORTED` —— 调用方取消了请求，不是插件故障。
-
-抓 JS 重、或跨域跳转的页面本就受限；超出「单个 URL 的正文」的需求，用 firecrawl MCP。
+还有一种「搜不到也不报错」的情况：某层把 `web.searchProvider` 指回了官方（别的工具 pin 了 `web`），
+本插件整条链就不会被调用——用 `dsh --profile <profile> --dump-config` 看 `id: web` 那行确认。
 
 ## 回滚
 
-把两个 provider 字段指回宿主自己的——**两行都要写**，因为 id-targeted 的 `config`
-是整块替换：
+把两个 provider 字段指回宿主自己的——**两行都要写**，因为 id-targeted 的 `config` 是整块替换：
 
 ```yaml
 - id: web
@@ -231,7 +214,16 @@ invalid / revoked / expired 字样的，判为永久失效，本进程内不再�
     fetchProvider: http
 ```
 
-然后卸掉插件。不需要清理密钥，因为从来没有写进去过。
+然后卸掉插件：`dsh plugin --profile web remove dsh-search-fetch-router`。
+
+配置里没有密钥要清——插件只写引用名，值从来没进过 patch 或插件配置。值本身在你的
+`~/.dsh/.credentials.yaml` 的 `refs:` 里，卸插件不会动它；想删就删那几行（别改文件权限，
+宿主会检查 0600）。
+
+## 开发
+
+加供应商只改三处（注册表 + config 字段 + 客户端卡片），见 `AGENTS.md`「改代码时」；路由模型与
+不变量见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 许可证
 
