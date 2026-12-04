@@ -16,8 +16,12 @@ test('cli: fields.json 与 schema 的字段集合完全一致', () => {
 
 test('cli: fields.json 的默认值与 schema 一致', () => {
   const defaults = Config({});
+  // Config({}) 把每个 `.volatile()` 字段解析成一个 accessor 对象
+  // （{ get, [Symbol(cosmokit.volatile.write)] }）：真实默认值要 .get() 才拿得到。
+  // fields.json 抄的是裸默认值，所以先解包再比，否则拿 accessor 比裸值永远不等。
+  const resolve = (v) => (v && typeof v === 'object' && typeof v.get === 'function' ? v.get() : v);
   for (const field of FIELDS) {
-    assert.deepEqual(field.default, defaults[field.name], `${field.name} 的默认值与 schema 不一致`);
+    assert.deepEqual(field.default, resolve(defaults[field.name]), `${field.name} 的默认值与 schema 不一致`);
   }
 });
 
