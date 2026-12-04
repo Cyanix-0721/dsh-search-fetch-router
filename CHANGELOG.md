@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.6.0-beta.0] - 2026-12-05
+
 ### Added
 
 - **`dsh-search-fetch-router config` 子命令**（`bin/cli.js` + `lib/cli/`）：`list` / `get` / `set` / `unset`
@@ -38,6 +40,9 @@
   并把 CLI 测试列进「哪些不变量被测试锁住」；顺手去掉硬编码的约束条数（它已经漂过两次）。
 - 设计文档（`docs/superpowers/specs/…design.md`）的 Status 补一行「后续版本加了卡片 / 缓存 / CLI」，
   并把「no client build」标注为后来被 `lib/client.js` 取代——避免被当成当前功能集。
+- 修正 `test/cli.fields.test.js` 的默认值比对：`Config({})` 把 `.volatile()` 字段解析成 accessor
+  （`{ get, [Symbol(cosmokit.volatile.write)] }`），原测试直接拿 accessor 与 `fields.json` 的裸默认值
+  `deepEqual`，恒不等；改为先 `.get()` 解包再比。
 
 ## [0.5.0] - 2026-11-18
 

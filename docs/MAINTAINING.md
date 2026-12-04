@@ -4,7 +4,7 @@ For the next agent taking over this repo. The user-facing docs are `README.zh-CN
 
 ## At a glance
 
-As of `0.5.0` the plugin is implemented and published (current stable `latest` is `0.5.0`); see `CHANGELOG.md` for what changed when. Search and fetch are both declarative registries (`lib/search-backends.js` + `lib/fetch-backends.js`).
+As of `0.6.0-beta.0` the plugin is implemented and published (current stable `latest` is `0.5.0`; latest prerelease is `0.6.0-beta.0`); see `CHANGELOG.md` for what changed when. Search and fetch are both declarative registries (`lib/search-backends.js` + `lib/fetch-backends.js`).
 
 - Repository: `https://github.com/Cyanix-0721/dsh-search-fetch-router`
 - Default branch: `main` (track `origin/main`)
@@ -22,7 +22,7 @@ Keys never go into plugin config or any patch layer: config stores only credenti
 
 ## Verification status
 
-At `0.5.0`: `npm test` is green (`node --test`, no framework dependency) and `npm run check` (runs `node --check` over `index.js`, `bin/` and every file under `lib/`, recursively, via `scripts/check.mjs`) is clean — but run the suite yourself rather than trusting this line. The invariants that can silently break are locked by tests under `test/`: assembly in `test/index.test.js`, the registry-driven chains in `test/execute.search.test.js` / `test/fetch-backends.test.js`, cache keys in `test/cache.test.js`, and the CLI's patch rewriting plus its field manifest in `test/cli.*.test.js`.
+At `0.6.0-beta.0`: `npm test` is green (`node --test`, no framework dependency) and `npm run check` (runs `node --check` over `index.js`, `bin/` and every file under `lib/`, recursively, via `scripts/check.mjs`) is clean — but run the suite yourself rather than trusting this line. The invariants that can silently break are locked by tests under `test/`: assembly in `test/index.test.js`, the registry-driven chains in `test/execute.search.test.js` / `test/fetch-backends.test.js`, cache keys in `test/cache.test.js`, and the CLI's patch rewriting plus its field manifest in `test/cli.*.test.js`.
 
 Not yet verified / next-stage:
 
@@ -79,8 +79,8 @@ Releases are tag-driven and automated (`.github/workflows/publish.yml`). Nothing
 ```bash
 # 1. bump version in package.json + write the CHANGELOG section (the release notes come from it)
 # 2. commit, then tag the commit that bump landed on
-git tag v0.5.0-beta.0        # or v0.5.0 for a stable release
-git push origin v0.5.0-beta.0
+git tag v0.6.0-beta.0        # or v0.6.0 for a stable release
+git push origin v0.6.0-beta.0
 ```
 
 The workflow then: runs the full CI matrix on the tagged commit (`test.yml` is reused as the gate), checks the
