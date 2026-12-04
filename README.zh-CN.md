@@ -1,5 +1,7 @@
 # dsh-search-fetch-router
 
+[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness) [![release](https://img.shields.io/github/v/release/Cyanix-0721/dsh-search-fetch-router?include_prereleases&style=flat-square)](https://github.com/Cyanix-0721/dsh-search-fetch-router/releases)
+
 [English](./README.md) · **简体中文**
 
 给 DSH（DeepSeek Harness）的搜索与抓取插件：把 `web_search` 和 `web_fetch` 接到 Tavily、Exa、

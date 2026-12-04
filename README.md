@@ -1,5 +1,7 @@
 # dsh-search-fetch-router
 
+[![](https://img.shields.io/badge/powered_by-dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white)](https://github.com/deepseek-ai/deepseek-harness) [![release](https://img.shields.io/github/v/release/Cyanix-0721/dsh-search-fetch-router?include_prereleases&style=flat-square)](https://github.com/Cyanix-0721/dsh-search-fetch-router/releases)
+
 **English** · [简体中文](./README.zh-CN.md)
 
 A search & fetch plugin for DSH (DeepSeek Harness): it routes `web_search` and `web_fetch` through
