@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
+正式版；即 `0.6.0-beta.0` 的毕业发布，另含下面这条修复。
+
+### Fixed
+
+- **官方搜索兜底恒判不可用**：`lib/official.js` 构造 `DeepSeekSearchProvider` 时只传了
+  `resolveApiKey`，而宿主 `0.2.3-alpha.4` 的 `available()` 只认 `apiKey` 或 `authorize`，
+  多出来的字段被静默忽略——于是 `deepseek-official` 永远不可用。表现是「搜索增强」一关、
+  第三方 key 全跳过时，链路排空后直接抛 `no web search provider is usable`，即便
+  `MAGPIE_GATEWAY_KEY` 已在环境层配好。现在同时传 `authorize`（alpha 线认）与
+  `resolveApiKey`（rc 线认），两版宿主都能判为可用；新增回归测试直接断言 options 形状，
+  不依赖当前装的是哪一版宿主。
+
 ## [0.6.0-beta.0] - 2026-12-05
 
 ### Added

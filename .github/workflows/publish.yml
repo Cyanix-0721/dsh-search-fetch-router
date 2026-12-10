@@ -1,6 +1,6 @@
 name: Publish
 
-# Tag-driven publish: `git tag v0.6.0-beta.0 && git push origin v0.6.0-beta.0`.
+# Tag-driven publish: `git tag v0.6.0 && git push origin v0.6.0`.
 # Nothing is published from a branch push — the tag is the only trigger, so a
 # bad merge can never ship. The tag must equal the version in package.json.
 #

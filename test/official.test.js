@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { makeApiKeyResolver } from '../lib/official.js';
+import { createOfficialSearchProvider, makeApiKeyResolver } from '../lib/official.js';
 
 const ENV = 'DEEPSEEK_API_KEY';
 
@@ -79,6 +79,39 @@ test('official resolver: a throwing credentials service falls back to the enviro
     };
     const resolve = makeApiKeyResolver(ctx, {});
     assert.equal(await resolve(), 'sk-env2');
+  } finally {
+    if (prev === undefined) delete process.env[ENV];
+    else process.env[ENV] = prev;
+  }
+});
+
+// 为什么要有这条：官方兜底的可用性判定完全由宿主的 `DeepSeekSearchProvider.available()`
+// 决定，而它在不同小版本里认的字段不同——0.2.3-alpha.4 认 `authorize`，0.2.2-rc.5 认
+// `resolveApiKey`。旧代码只给了 `resolveApiKey`，在 alpha.4 上被静默忽略，于是官方兜底
+// 恒判不可用；「搜索增强」一关、第三方 key 全跳过时，链路排空后直接抛
+// `no web search provider is usable`。宿主不会报「你传错了字段名」，只能靠这条拦住。
+test('official provider: 构造出的 options 同时带 authorize 与 resolveApiKey', async () => {
+  const prev = process.env[ENV];
+  process.env[ENV] = 'sk-both';
+  try {
+    const ctx = {
+      get: (name) => (name === 'settings'
+        ? { describe: () => [{ ns: 'web-search-deepseek', value: { apiKeyEnv: ENV } }] }
+        : undefined),
+    };
+    // 直接断言 options 的形状，而不是问 available()：当前装的是哪个宿主版本，
+    // available() 就只能验到那一版认的字段，另一版漏了也照样绿。
+    // `resolveOptions` 是宿主构造器存下的 thunk，这里借它拿到真正传进去的对象。
+    const provider = createOfficialSearchProvider(ctx);
+    const options = provider.resolveOptions();
+    assert.equal(typeof options.resolveApiKey, 'function', '0.2.2-rc.5 只认这个字段');
+    assert.equal(typeof options.authorize, 'function', '0.2.3-alpha.4 只认这个字段');
+
+    // 两个字段解析出的凭据必须一致，否则宿主换版本会换一把 key。
+    const fromResolve = await options.resolveApiKey();
+    const fromAuthorize = await options.authorize();
+    assert.equal(fromResolve, 'sk-both');
+    assert.equal(fromAuthorize?.headers?.['x-api-key'], 'sk-both');
   } finally {
     if (prev === undefined) delete process.env[ENV];
     else process.env[ENV] = prev;
